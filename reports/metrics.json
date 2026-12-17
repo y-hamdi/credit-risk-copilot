@@ -1,0 +1,155 @@
+{
+  "dataset": {
+    "rows": 30000,
+    "default_rate": 0.2212,
+    "split": {
+      "train": 18000,
+      "valid": 6000,
+      "test": 6000
+    }
+  },
+  "features_used": [
+    "LIMIT_BAL",
+    "EDUCATION",
+    "PAY_0",
+    "PAY_2",
+    "PAY_3",
+    "PAY_4",
+    "PAY_5",
+    "PAY_6",
+    "BILL_AMT1",
+    "BILL_AMT2",
+    "BILL_AMT3",
+    "BILL_AMT4",
+    "BILL_AMT5",
+    "BILL_AMT6",
+    "PAY_AMT1",
+    "PAY_AMT2",
+    "PAY_AMT3",
+    "PAY_AMT4",
+    "PAY_AMT5",
+    "PAY_AMT6",
+    "utilization_last",
+    "utilization_avg",
+    "months_delayed",
+    "max_delay",
+    "payment_ratio_last",
+    "payment_ratio_avg",
+    "bill_trend"
+  ],
+  "test_metrics": {
+    "Logistic regression": {
+      "auc": 0.7625,
+      "gini": 0.525,
+      "ks": 0.4204,
+      "brier": 0.1385
+    },
+    "LightGBM": {
+      "auc": 0.7907,
+      "gini": 0.5813,
+      "ks": 0.4473,
+      "brier": 0.1316
+    }
+  },
+  "chosen_model": "LightGBM",
+  "thresholds": {
+    "cost_optimal": 0.145,
+    "approve_below": 0.101,
+    "reject_above": 0.189
+  },
+  "decisions_on_test": {
+    "APPROVE": {
+      "share_of_clients": 0.289,
+      "default_rate": 0.063
+    },
+    "MANUAL REVIEW": {
+      "share_of_clients": 0.342,
+      "default_rate": 0.136
+    },
+    "REJECT": {
+      "share_of_clients": 0.369,
+      "default_rate": 0.423
+    }
+  },
+  "fairness": {
+    "SEX": {
+      "groups": {
+        "Female": {
+          "clients": 3628,
+          "approval_rate": 0.297,
+          "actual_default_rate": 0.208,
+          "mean_predicted_pd": 0.216,
+          "approval_rate_good_clients": 0.351
+        },
+        "Male": {
+          "clients": 2372,
+          "approval_rate": 0.276,
+          "actual_default_rate": 0.241,
+          "mean_predicted_pd": 0.226,
+          "approval_rate_good_clients": 0.342
+        }
+      },
+      "disparate_impact": 0.929,
+      "passes_four_fifths_rule": true,
+      "small_groups_excluded": []
+    },
+    "MARRIAGE": {
+      "groups": {
+        "Married": {
+          "clients": 2731,
+          "approval_rate": 0.294,
+          "actual_default_rate": 0.239,
+          "mean_predicted_pd": 0.222,
+          "approval_rate_good_clients": 0.358
+        },
+        "Other": {
+          "clients": 73,
+          "approval_rate": 0.192,
+          "actual_default_rate": 0.192,
+          "mean_predicted_pd": 0.236,
+          "approval_rate_good_clients": 0.237
+        },
+        "Single": {
+          "clients": 3196,
+          "approval_rate": 0.287,
+          "actual_default_rate": 0.207,
+          "mean_predicted_pd": 0.219,
+          "approval_rate_good_clients": 0.341
+        }
+      },
+      "disparate_impact": 0.976,
+      "passes_four_fifths_rule": true,
+      "small_groups_excluded": [
+        "Other"
+      ]
+    },
+    "AGE": {
+      "groups": {
+        "30-44": {
+          "clients": 2952,
+          "approval_rate": 0.327,
+          "actual_default_rate": 0.208,
+          "mean_predicted_pd": 0.205,
+          "approval_rate_good_clients": 0.387
+        },
+        "45+": {
+          "clients": 1122,
+          "approval_rate": 0.256,
+          "actual_default_rate": 0.26,
+          "mean_predicted_pd": 0.236,
+          "approval_rate_good_clients": 0.323
+        },
+        "Under 30": {
+          "clients": 1926,
+          "approval_rate": 0.25,
+          "actual_default_rate": 0.219,
+          "mean_predicted_pd": 0.235,
+          "approval_rate_good_clients": 0.3
+        }
+      },
+      "disparate_impact": 0.765,
+      "passes_four_fifths_rule": false,
+      "small_groups_excluded": []
+    }
+  }
+}
