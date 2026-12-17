@@ -1,4 +1,9 @@
-"""Train and compare two credit-scoring models, pick decision thresholds, save everything.
+"""Train and compare credit-scoring models, pick decision thresholds, save everything.
+
+Three models:
+- Logistic regression on all features (classic bank scorecard baseline)
+- LightGBM on all features ("accuracy-first")
+- LightGBM on behaviour + ratios only ("fairness-aware", the one deployed in the app)
 
 Run:  uv run python -m credit_copilot.train
 """
@@ -21,7 +26,13 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from credit_copilot.data import ROOT, TARGET, load_dataset, model_features
+from credit_copilot.data import (
+    ROOT,
+    TARGET,
+    fair_features,
+    load_dataset,
+    model_features,
+)
 from credit_copilot.fairness import fairness_report
 from credit_copilot.scoring import decide
 
@@ -33,6 +44,11 @@ SEED = 42
 # wrongly rejecting a good client (lost principal vs. lost interest margin).
 COST_FALSE_APPROVAL = 5.0
 COST_FALSE_REJECTION = 1.0
+
+LOGREG = "Logistic regression"
+GBM_FULL = "LightGBM (all features)"
+GBM_FAIR = "LightGBM (fairness-aware)"
+DEPLOYED = GBM_FAIR
 
 
 def ks_statistic(y_true, scores) -> float:
@@ -68,6 +84,44 @@ def choose_thresholds(y_true, pd_scores) -> dict:
     }
 
 
+def train_lightgbm(X_tr, y_tr, X_va, y_va, sample_weight=None) -> lgb.LGBMClassifier:
+    gbm = lgb.LGBMClassifier(
+        n_estimators=2000,
+        learning_rate=0.02,
+        num_leaves=15,
+        min_child_samples=80,
+        subsample=0.8,
+        subsample_freq=1,
+        colsample_bytree=0.8,
+        reg_lambda=1.0,
+        random_state=SEED,
+        verbose=-1,
+    )
+    gbm.fit(
+        X_tr,
+        y_tr,
+        sample_weight=sample_weight,
+        eval_X=X_va,
+        eval_y=y_va,
+        eval_metric="auc",
+        callbacks=[lgb.early_stopping(100, verbose=False)],
+    )
+    return gbm
+
+
+def decision_summary(y_true, decisions) -> dict:
+    y_true = np.asarray(y_true)
+    return {
+        d: {
+            "share_of_clients": round(float(np.mean(decisions == d)), 3),
+            "default_rate": round(float(y_true[decisions == d].mean()), 3)
+            if np.any(decisions == d)
+            else None,
+        }
+        for d in ["APPROVE", "MANUAL REVIEW", "REJECT"]
+    }
+
+
 def plot_curves(y_test, scores: dict[str, np.ndarray]) -> None:
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
     for name, s in scores.items():
@@ -90,7 +144,7 @@ def plot_curves(y_test, scores: dict[str, np.ndarray]) -> None:
         ylabel="Observed default rate",
     )
     for ax in axes:
-        ax.legend(loc="best", frameon=False)
+        ax.legend(loc="best", frameon=False, fontsize=8)
         ax.spines[["top", "right"]].set_visible(False)
     fig.tight_layout()
     fig.savefig(REPORTS_DIR / "roc_calibration.png", dpi=120)
@@ -112,7 +166,7 @@ def plot_global_importance(model, X_sample) -> None:
     fig, ax = plt.subplots(figsize=(8, 5))
     ax.barh(labels, importance[order], color="#3b6ea8")
     ax.set(
-        title="What drives the risk score (mean |SHAP|, top 12)",
+        title="What drives the deployed model's score (mean |SHAP|)",
         xlabel="Average impact on log-odds of default",
     )
     ax.spines[["top", "right"]].set_visible(False)
@@ -126,7 +180,11 @@ def main() -> None:
     REPORTS_DIR.mkdir(exist_ok=True)
 
     df = load_dataset()
-    features = model_features(df)
+    feature_sets = {
+        LOGREG: model_features(df),
+        GBM_FULL: model_features(df),
+        GBM_FAIR: fair_features(df),
+    }
     # 60% train / 20% validation (thresholds, early stopping) / 20% test (final, untouched numbers)
     train, rest = train_test_split(
         df, test_size=0.4, stratify=df[TARGET], random_state=SEED
@@ -134,68 +192,45 @@ def main() -> None:
     valid, test = train_test_split(
         rest, test_size=0.5, stratify=rest[TARGET], random_state=SEED
     )
-    X_tr, y_tr = train[features], train[TARGET]
-    X_va, y_va = valid[features], valid[TARGET]
-    X_te, y_te = test[features], test[TARGET]
+    y_tr, y_va, y_te = train[TARGET], valid[TARGET], test[TARGET]
 
-    # 1) Baseline: logistic regression, the classic bank scorecard model.
-    logreg = make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000, C=0.5))
-    logreg.fit(X_tr, y_tr)
-
-    # 2) Gradient boosting: usually stronger on tabular data, still explainable with SHAP.
-    gbm = lgb.LGBMClassifier(
-        n_estimators=2000,
-        learning_rate=0.02,
-        num_leaves=15,
-        min_child_samples=80,
-        subsample=0.8,
-        subsample_freq=1,
-        colsample_bytree=0.8,
-        reg_lambda=1.0,
-        random_state=SEED,
-        verbose=-1,
-    )
-    gbm.fit(
-        X_tr,
-        y_tr,
-        eval_X=X_va,
-        eval_y=y_va,
-        eval_metric="auc",
-        callbacks=[lgb.early_stopping(100, verbose=False)],
-    )
+    models = {}
+    full = feature_sets[LOGREG]
+    models[LOGREG] = make_pipeline(
+        StandardScaler(), LogisticRegression(max_iter=2000, C=0.5)
+    ).fit(train[full], y_tr)
+    for name in (GBM_FULL, GBM_FAIR):
+        f = feature_sets[name]
+        models[name] = train_lightgbm(train[f], y_tr, valid[f], y_va)
 
     scores_test = {
-        "Logistic regression": logreg.predict_proba(X_te)[:, 1],
-        "LightGBM": gbm.predict_proba(X_te)[:, 1],
+        n: m.predict_proba(test[feature_sets[n]])[:, 1] for n, m in models.items()
     }
-    metrics = {name: evaluate(y_te, s) for name, s in scores_test.items()}
-    best_name = max(metrics, key=lambda n: metrics[n]["auc"])
-    best_model = logreg if best_name == "Logistic regression" else gbm
+    metrics = {n: evaluate(y_te, s) for n, s in scores_test.items()}
 
-    thresholds = choose_thresholds(y_va, best_model.predict_proba(X_va)[:, 1])
-    test_pd = scores_test[best_name]
-    decisions = np.array([decide(p, thresholds) for p in test_pd])
-    decision_summary = {
-        d: {
-            "share_of_clients": round(float(np.mean(decisions == d)), 3),
-            "default_rate": round(float(y_te[decisions == d].mean()), 3)
-            if np.any(decisions == d)
-            else None,
+    # Business + fairness view for both LightGBM variants, each with its own cost-based thresholds.
+    comparison = {}
+    for name in (GBM_FULL, GBM_FAIR):
+        f = feature_sets[name]
+        thresholds = choose_thresholds(y_va, models[name].predict_proba(valid[f])[:, 1])
+        decisions = np.array([decide(p, thresholds) for p in scores_test[name]])
+        comparison[name] = {
+            "thresholds": thresholds,
+            "decisions_on_test": decision_summary(y_te, decisions),
+            "fairness": fairness_report(test, scores_test[name], decisions),
         }
-        for d in ["APPROVE", "MANUAL REVIEW", "REJECT"]
-    }
 
-    fairness = fairness_report(test, test_pd, decisions)
-
+    deployed_features = feature_sets[DEPLOYED]
     plot_curves(y_te, scores_test)
-    if best_name == "LightGBM":
-        plot_global_importance(gbm, X_te.sample(2000, random_state=SEED))
+    plot_global_importance(
+        models[DEPLOYED], test[deployed_features].sample(2000, random_state=SEED)
+    )
     joblib.dump(
         {
-            "model": best_model,
-            "model_name": best_name,
-            "features": features,
-            "thresholds": thresholds,
+            "model": models[DEPLOYED],
+            "model_name": DEPLOYED,
+            "features": deployed_features,
+            "thresholds": comparison[DEPLOYED]["thresholds"],
         },
         MODELS_DIR / "credit_model.joblib",
     )
@@ -210,30 +245,30 @@ def main() -> None:
             "default_rate": round(float(df[TARGET].mean()), 4),
             "split": {"train": len(train), "valid": len(valid), "test": len(test)},
         },
-        "features_used": features,
+        "feature_sets": feature_sets,
         "test_metrics": metrics,
-        "chosen_model": best_name,
-        "thresholds": thresholds,
-        "decisions_on_test": decision_summary,
-        "fairness": fairness,
+        "deployed_model": DEPLOYED,
+        "comparison": comparison,
     }
     (REPORTS_DIR / "metrics.json").write_text(
         json.dumps(report, indent=2), encoding="utf-8"
     )
-    print(
-        json.dumps(
-            {
-                k: report[k]
-                for k in [
-                    "test_metrics",
-                    "chosen_model",
-                    "thresholds",
-                    "decisions_on_test",
-                ]
-            },
-            indent=2,
-        )
-    )
+    summary = {
+        "test_metrics": metrics,
+        **{
+            n: {
+                "thresholds": c["thresholds"],
+                "decisions": c["decisions_on_test"],
+                "age_disparate_impact": c["fairness"]["AGE"]["disparate_impact"],
+                "sex_disparate_impact": c["fairness"]["SEX"]["disparate_impact"],
+                "marriage_disparate_impact": c["fairness"]["MARRIAGE"][
+                    "disparate_impact"
+                ],
+            }
+            for n, c in comparison.items()
+        },
+    }
+    print(json.dumps(summary, indent=2))
 
 
 if __name__ == "__main__":

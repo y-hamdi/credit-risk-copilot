@@ -26,8 +26,8 @@ DECISION_COLORS = {
 PAY_STATUS_HELP = (
     "-2 = no consumption, -1 = paid in full, 0 = minimum paid, 1..9 = months late"
 )
-EDUCATION = {1: "Graduate school", 2: "University", 3: "High school", 4: "Other"}
-INPUT_COLUMNS = ["LIMIT_BAL", "EDUCATION", *PAY_STATUS, *BILL, *PAY_AMT]
+COMPARISON = REPORT["comparison"]
+DEPLOYED = REPORT["deployed_model"]
 
 st.title("💳 Credit Risk Copilot")
 st.caption(
@@ -56,13 +56,12 @@ with tab_score:
         base = sample.loc[pick]
         applicant = {}
         applicant["LIMIT_BAL"] = st.number_input(
-            "Credit limit (NT$)", 1_000, 1_000_000, int(base["LIMIT_BAL"]), 10_000
-        )
-        applicant["EDUCATION"] = st.selectbox(
-            "Education",
-            list(EDUCATION),
-            index=list(EDUCATION).index(int(base["EDUCATION"])),
-            format_func=EDUCATION.get,
+            "Credit limit (NT$)",
+            1_000,
+            1_000_000,
+            int(base["LIMIT_BAL"]),
+            10_000,
+            help="Only used to compute utilization ratios, never as a raw amount.",
         )
         with st.expander("Repayment status, last 6 months", expanded=True):
             st.caption(PAY_STATUS_HELP)
@@ -88,7 +87,8 @@ with tab_score:
                     key=f"p{i}_{pick}",
                 )
         st.info(
-            "Sex, age and marital status are **not** inputs: the model never sees them.",
+            "Sex, age, marital status and education are **not** inputs, and raw NT$ amounts "
+            "are turned into ratios: amounts and education acted as hidden proxies for age.",
             icon="⚖️",
         )
 
@@ -149,11 +149,21 @@ with tab_model:
     c1, c2 = st.columns(2)
     c1.image(str(ROOT / "reports" / "roc_calibration.png"))
     c2.image(str(ROOT / "reports" / "shap_importance.png"))
-    st.subheader("Decision policy on the test set")
-    st.dataframe(pd.DataFrame(REPORT["decisions_on_test"]).T, width="stretch")
+    st.subheader("Accuracy-first vs fairness-aware (deployed)")
+    rows = {}
+    for name, c in COMPARISON.items():
+        dec = c["decisions_on_test"]
+        rows[name + (" ✔ deployed" if name == DEPLOYED else "")] = {
+            "AUC": REPORT["test_metrics"][name]["auc"],
+            "Approved": f"{dec['APPROVE']['share_of_clients']:.1%}",
+            "Default rate of approved": f"{dec['APPROVE']['default_rate']:.1%}",
+            "Rejected": f"{dec['REJECT']['share_of_clients']:.1%}",
+            "Age disparate impact": c["fairness"]["AGE"]["disparate_impact"],
+        }
+    st.dataframe(pd.DataFrame(rows).T, width="stretch")
     st.caption(
-        "Thresholds minimise expected cost on the validation set, assuming a wrongly approved defaulter "
-        "costs 5× more than a wrongly rejected good client."
+        "Each model gets its own thresholds, chosen to minimise expected cost on the validation set "
+        "(a wrongly approved defaulter costs 5× more than a wrongly rejected good client)."
     )
 
 # ---------------------------------------------------------------- fairness
@@ -163,12 +173,30 @@ with tab_fair:
         "Protected attributes are excluded from the model, but other features can act as proxies. "
         "**Disparate impact** = lowest approval rate ÷ highest; the *four-fifths rule* flags values below 0.8."
     )
-    for attr, info in REPORT["fairness"].items():
+    st.markdown(
+        "**Finding:** with all features, clients under 30 were approved less often even when they "
+        "repaid, because their lower credit limits let the model infer their age. "
+        "Removing raw NT$ amounts and education fixed it (see `experiments/age_gap.py`)."
+    )
+    choice = st.radio(
+        "Model",
+        list(COMPARISON),
+        index=list(COMPARISON).index(DEPLOYED),
+        horizontal=True,
+    )
+    for attr, info in COMPARISON[choice]["fairness"].items():
         di = info["disparate_impact"]
         ok = "✅ passes" if info["passes_four_fifths_rule"] else "⚠️ below 0.8"
-        st.markdown(f"#### {attr.title()} — disparate impact {di} ({ok})")
+        st.markdown(f"#### {attr.title()}: disparate impact {di} ({ok})")
         st.dataframe(pd.DataFrame(info["groups"]).T, width="stretch")
         if info["small_groups_excluded"]:
             st.caption(
                 f"Too small to compare (under 200 clients): {', '.join(info['small_groups_excluded'])}"
             )
+    st.subheader("Mitigation experiment (3 splits, same 30% approval rate)")
+    st.dataframe(
+        pd.read_csv(
+            ROOT / "reports" / "age_gap_experiment.csv", header=[0, 1], index_col=0
+        ),
+        width="stretch",
+    )

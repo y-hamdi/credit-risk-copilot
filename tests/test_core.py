@@ -4,10 +4,16 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from credit_copilot.data import add_features, clean, model_features
+from credit_copilot.data import (
+    AGE_PROXIES,
+    add_features,
+    clean,
+    fair_features,
+    model_features,
+)
 from credit_copilot.fairness import fairness_report
 from credit_copilot.memo import check_memo
-from credit_copilot.scoring import ScoreResult, decide
+from credit_copilot.scoring import MODEL_PATH, ScoreResult, decide, score
 
 THRESHOLDS = {"cost_optimal": 0.15, "approve_below": 0.10, "reject_above": 0.20}
 
@@ -50,6 +56,27 @@ def test_protected_attributes_never_reach_the_model():
     df = add_features(clean(pd.DataFrame([applicant()])))
     features = model_features(df)
     assert not {"SEX", "MARRIAGE", "AGE", "default"} & set(features)
+
+
+def test_fair_model_drops_age_proxies():
+    df = add_features(clean(pd.DataFrame([applicant()])))
+    features = fair_features(df)
+    assert not set(AGE_PROXIES) & set(features)
+    # Behaviour and ratios are still there
+    assert {"PAY_0", "utilization_avg", "payment_ratio_avg"} <= set(features)
+
+
+@pytest.mark.skipif(not MODEL_PATH.exists(), reason="model not trained")
+def test_deployed_model_scores_without_protected_or_proxy_inputs():
+    raw = {
+        k: v
+        for k, v in applicant().items()
+        if k not in {"SEX", "MARRIAGE", "AGE", "EDUCATION", "default"}
+    }
+    result = score(raw)
+    assert 0 <= result.pd <= 1
+    assert result.decision in {"APPROVE", "MANUAL REVIEW", "REJECT"}
+    assert not {f.feature for f in result.factors} & {"LIMIT_BAL", "EDUCATION", "AGE"}
 
 
 @pytest.mark.parametrize(
