@@ -80,9 +80,10 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
     """Fix the known undocumented codes in the raw data."""
     df = df.copy()
     # EDUCATION: 1=grad school, 2=university, 3=high school, 4=others; 0/5/6 are undocumented -> others.
-    df["EDUCATION"] = df["EDUCATION"].where(df["EDUCATION"].between(1, 4), 4)
+    # (Both may be absent when scoring a new applicant: the deployed model uses neither.)
+    if "EDUCATION" in df:
+        df["EDUCATION"] = df["EDUCATION"].where(df["EDUCATION"].between(1, 4), 4)
     # MARRIAGE: 1=married, 2=single, 3=others; 0 is undocumented -> others.
-    # (Absent when scoring a new applicant: the model never uses it.)
     if "MARRIAGE" in df:
         df["MARRIAGE"] = df["MARRIAGE"].where(df["MARRIAGE"].between(1, 3), 3)
     return df
@@ -123,6 +124,17 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
 def model_features(df: pd.DataFrame) -> list[str]:
     """Every column the model may use: everything except the target and protected attributes."""
     return [c for c in df.columns if c not in PROTECTED + [TARGET]]
+
+
+# Raw NT$ amounts and education act as proxies for age: young clients get lower credit
+# limits, so absolute amounts let the model infer "young" without ever seeing age
+# (see experiments/age_gap.py). The fairness-aware model only uses repayment behaviour
+# and ratios, which also makes it independent of the currency and the year.
+AGE_PROXIES = ["LIMIT_BAL", "EDUCATION", *BILL, *PAY_AMT]
+
+
+def fair_features(df: pd.DataFrame) -> list[str]:
+    return [c for c in model_features(df) if c not in AGE_PROXIES]
 
 
 def load_dataset() -> pd.DataFrame:
