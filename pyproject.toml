@@ -1,0 +1,27 @@
+[project]
+name = "credit-risk-copilot"
+version = "0.1.0"
+description = "Explainable credit scoring (LightGBM + SHAP) with an LLM-drafted credit memo, guardrails and a fairness audit"
+requires-python = ">=3.12"
+dependencies = [
+    "joblib>=1.6.0",
+    "lightgbm>=4.7.0",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "pandas>=3.1.2",
+    "pyarrow>=26.0.1",
+    "python-dotenv>=1.2.4",
+    "scikit-learn<1.10",
+    "shap>=0.54.1",
+    "streamlit>=1.68.0",
+    "xlrd>=2.0.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.uv]
+package = false
