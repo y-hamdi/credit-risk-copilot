@@ -11,7 +11,7 @@ from credit_copilot.data import (
     fair_features,
     model_features,
 )
-from credit_copilot.fairness import fairness_report
+from credit_copilot.fairness import fairlearn_check, fairness_report
 from credit_copilot.memo import check_memo
 from credit_copilot.scoring import MODEL_PATH, ScoreResult, decide, score
 
@@ -120,6 +120,52 @@ def test_fairness_disparate_impact():
     report = fairness_report(df, np.full(len(df), 0.2), decisions)
     assert report["SEX"]["disparate_impact"] == pytest.approx(0.4)  # 20% / 50%
     assert report["SEX"]["passes_four_fifths_rule"] is False
+
+
+def test_fairlearn_check_agrees_with_our_audit():
+    rng = np.random.default_rng(0)
+    n = 2000
+    df = pd.DataFrame(
+        [
+            applicant(SEX=int(sex), MARRIAGE=int(mar), AGE=int(age), default=int(d))
+            for sex, mar, age, d in zip(
+                rng.choice([1, 2], n),
+                rng.choice([1, 2], n),
+                rng.integers(21, 70, n),
+                rng.random(n) < 0.22,
+            )
+        ]
+    )
+    # Approve young clients less often, so the groups really differ
+    p_approve = np.where(df["AGE"] < 30, 0.25, 0.4)
+    decisions = np.where(rng.random(n) < p_approve, "APPROVE", "REJECT")
+    ours = fairness_report(df, np.full(n, 0.2), decisions)
+    theirs = fairlearn_check(df, decisions)
+    for attr in ["SEX", "MARRIAGE", "AGE"]:
+        assert theirs[attr]["demographic_parity_ratio"] == pytest.approx(
+            ours[attr]["disparate_impact"], abs=0.01
+        )
+        good = {
+            g: r["approval_rate_good_clients"] for g, r in ours[attr]["groups"].items()
+        }
+        assert theirs[attr]["equal_opportunity_ratio"] == pytest.approx(
+            min(good.values()) / max(good.values()), abs=0.01
+        )
+    assert theirs["AGE"]["demographic_parity_ratio"] < 0.8
+
+
+def test_fairlearn_check_leaves_out_small_groups():
+    df = pd.DataFrame(
+        [applicant(MARRIAGE=1)] * 300
+        + [applicant(MARRIAGE=2)] * 300
+        + [applicant(MARRIAGE=3)] * 20
+    )
+    decisions = np.array(
+        ["APPROVE"] * 150 + ["REJECT"] * 150 + ["APPROVE"] * 120 + ["REJECT"] * 200
+    )
+    check = fairlearn_check(df, decisions)["MARRIAGE"]
+    assert set(check["approval_rate_by_group"]) == {"Married", "Single"}
+    assert check["demographic_parity_ratio"] == pytest.approx(0.4 / 0.5)
 
 
 def test_top_factors_sorted_by_absolute_impact():

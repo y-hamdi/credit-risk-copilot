@@ -81,6 +81,21 @@
       "payment_ratio_last",
       "payment_ratio_avg",
       "bill_trend"
+    ],
+    "EBM (glass-box, fair features)": [
+      "PAY_0",
+      "PAY_2",
+      "PAY_3",
+      "PAY_4",
+      "PAY_5",
+      "PAY_6",
+      "utilization_last",
+      "utilization_avg",
+      "months_delayed",
+      "max_delay",
+      "payment_ratio_last",
+      "payment_ratio_avg",
+      "bill_trend"
     ]
   },
   "test_metrics": {
@@ -101,6 +116,12 @@
       "gini": 0.5583,
       "ks": 0.4343,
       "brier": 0.133
+    },
+    "EBM (glass-box, fair features)": {
+      "auc": 0.7762,
+      "gini": 0.5525,
+      "ks": 0.4291,
+      "brier": 0.1338
     }
   },
   "deployed_model": "LightGBM (fairness-aware)",
@@ -205,6 +226,33 @@
           "passes_four_fifths_rule": false,
           "small_groups_excluded": []
         }
+      },
+      "fairlearn_check": {
+        "SEX": {
+          "approval_rate_by_group": {
+            "Female": 0.297,
+            "Male": 0.276
+          },
+          "demographic_parity_ratio": 0.928,
+          "equal_opportunity_ratio": 0.975
+        },
+        "MARRIAGE": {
+          "approval_rate_by_group": {
+            "Married": 0.294,
+            "Single": 0.287
+          },
+          "demographic_parity_ratio": 0.978,
+          "equal_opportunity_ratio": 0.952
+        },
+        "AGE": {
+          "approval_rate_by_group": {
+            "30-44": 0.327,
+            "45+": 0.256,
+            "Under 30": 0.25
+          },
+          "demographic_parity_ratio": 0.766,
+          "equal_opportunity_ratio": 0.774
+        }
       }
     },
     "LightGBM (fairness-aware)": {
@@ -306,6 +354,162 @@
           "disparate_impact": 0.862,
           "passes_four_fifths_rule": true,
           "small_groups_excluded": []
+        }
+      },
+      "fairlearn_check": {
+        "SEX": {
+          "approval_rate_by_group": {
+            "Female": 0.34,
+            "Male": 0.326
+          },
+          "demographic_parity_ratio": 0.957,
+          "equal_opportunity_ratio": 0.99
+        },
+        "MARRIAGE": {
+          "approval_rate_by_group": {
+            "Married": 0.328,
+            "Single": 0.34
+          },
+          "demographic_parity_ratio": 0.965,
+          "equal_opportunity_ratio": 0.993
+        },
+        "AGE": {
+          "approval_rate_by_group": {
+            "30-44": 0.355,
+            "45+": 0.306,
+            "Under 30": 0.321
+          },
+          "demographic_parity_ratio": 0.862,
+          "equal_opportunity_ratio": 0.895
+        }
+      }
+    },
+    "EBM (glass-box, fair features)": {
+      "thresholds": {
+        "cost_optimal": 0.13,
+        "approve_below": 0.091,
+        "reject_above": 0.169
+      },
+      "decisions_on_test": {
+        "APPROVE": {
+          "share_of_clients": 0.239,
+          "default_rate": 0.07
+        },
+        "MANUAL REVIEW": {
+          "share_of_clients": 0.378,
+          "default_rate": 0.13
+        },
+        "REJECT": {
+          "share_of_clients": 0.383,
+          "default_rate": 0.405
+        }
+      },
+      "fairness": {
+        "SEX": {
+          "groups": {
+            "Female": {
+              "clients": 3628,
+              "approval_rate": 0.244,
+              "actual_default_rate": 0.208,
+              "mean_predicted_pd": 0.217,
+              "approval_rate_good_clients": 0.285
+            },
+            "Male": {
+              "clients": 2372,
+              "approval_rate": 0.231,
+              "actual_default_rate": 0.241,
+              "mean_predicted_pd": 0.226,
+              "approval_rate_good_clients": 0.286
+            }
+          },
+          "disparate_impact": 0.947,
+          "passes_four_fifths_rule": true,
+          "small_groups_excluded": []
+        },
+        "MARRIAGE": {
+          "groups": {
+            "Married": {
+              "clients": 2731,
+              "approval_rate": 0.238,
+              "actual_default_rate": 0.239,
+              "mean_predicted_pd": 0.223,
+              "approval_rate_good_clients": 0.29
+            },
+            "Other": {
+              "clients": 73,
+              "approval_rate": 0.178,
+              "actual_default_rate": 0.192,
+              "mean_predicted_pd": 0.218,
+              "approval_rate_good_clients": 0.203
+            },
+            "Single": {
+              "clients": 3196,
+              "approval_rate": 0.242,
+              "actual_default_rate": 0.207,
+              "mean_predicted_pd": 0.218,
+              "approval_rate_good_clients": 0.284
+            }
+          },
+          "disparate_impact": 0.983,
+          "passes_four_fifths_rule": true,
+          "small_groups_excluded": [
+            "Other"
+          ]
+        },
+        "AGE": {
+          "groups": {
+            "30-44": {
+              "clients": 2952,
+              "approval_rate": 0.257,
+              "actual_default_rate": 0.208,
+              "mean_predicted_pd": 0.209,
+              "approval_rate_good_clients": 0.305
+            },
+            "45+": {
+              "clients": 1122,
+              "approval_rate": 0.207,
+              "actual_default_rate": 0.26,
+              "mean_predicted_pd": 0.234,
+              "approval_rate_good_clients": 0.254
+            },
+            "Under 30": {
+              "clients": 1926,
+              "approval_rate": 0.231,
+              "actual_default_rate": 0.219,
+              "mean_predicted_pd": 0.23,
+              "approval_rate_good_clients": 0.273
+            }
+          },
+          "disparate_impact": 0.805,
+          "passes_four_fifths_rule": true,
+          "small_groups_excluded": []
+        }
+      },
+      "fairlearn_check": {
+        "SEX": {
+          "approval_rate_by_group": {
+            "Female": 0.244,
+            "Male": 0.231
+          },
+          "demographic_parity_ratio": 0.948,
+          "equal_opportunity_ratio": 0.996
+        },
+        "MARRIAGE": {
+          "approval_rate_by_group": {
+            "Married": 0.238,
+            "Single": 0.242
+          },
+          "demographic_parity_ratio": 0.983,
+          "equal_opportunity_ratio": 0.981
+        },
+        "AGE": {
+          "approval_rate_by_group": {
+            "30-44": 0.257,
+            "45+": 0.207,
+            "Under 30": 0.231
+          },
+          "demographic_parity_ratio": 0.804,
+          "equal_opportunity_ratio": 0.835
         }
       }
     }
