@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Explainable credit scoring (LightGBM + SHAP) with an LLM-drafted credit memo, guardrails and a fairness audit"
 requires-python = ">=3.12"
 dependencies = [
+    "fairlearn>=0.15.0",
+    "interpret-core>=0.7.8",
     "joblib>=1.6.0",
     "lightgbm>=4.7.0",
     "matplotlib>=3.11.2",

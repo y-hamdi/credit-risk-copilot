@@ -149,7 +149,7 @@ with tab_model:
     c1, c2 = st.columns(2)
     c1.image(str(ROOT / "reports" / "roc_calibration.png"))
     c2.image(str(ROOT / "reports" / "shap_importance.png"))
-    st.subheader("Accuracy-first vs fairness-aware (deployed)")
+    st.subheader("Model comparison (each with its own cost-based thresholds)")
     rows = {}
     for name, c in COMPARISON.items():
         dec = c["decisions_on_test"]
@@ -164,6 +164,12 @@ with tab_model:
     st.caption(
         "Each model gets its own thresholds, chosen to minimise expected cost on the validation set "
         "(a wrongly approved defaulter costs 5× more than a wrongly rejected good client)."
+    )
+    st.subheader("Glass-box alternative: Explainable Boosting Machine (InterpretML)")
+    st.image(str(ROOT / "reports" / "ebm_explanation.png"))
+    st.caption(
+        "An EBM adds up one learned curve per feature (plus a few pairs), so these charts are the "
+        "model itself, not an approximation like SHAP."
     )
 
 # ---------------------------------------------------------------- fairness

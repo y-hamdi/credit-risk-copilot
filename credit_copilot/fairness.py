@@ -66,3 +66,55 @@ def fairness_report(
             ],
         }
     return report
+
+
+def fairlearn_check(df: pd.DataFrame, decisions: np.ndarray) -> dict:
+    """Recompute the audit with Fairlearn, as an independent check of `fairness_report`.
+
+    - demographic_parity_ratio on approvals = our disparate impact
+    - equal_opportunity_ratio with "repaid" as the positive label = approval-rate ratio among
+      clients who did not default (our equal-opportunity view)
+    Groups under MIN_GROUP_SIZE are left out, as in `fairness_report`.
+    """
+    from fairlearn.metrics import (
+        MetricFrame,
+        demographic_parity_ratio,
+        equal_opportunity_ratio,
+        selection_rate,
+    )
+
+    approved = (decisions == "APPROVE").astype(int)
+    repaid = (df[TARGET].to_numpy() == 0).astype(int)
+    report = {}
+    for attr, labels in _group_labels(df).items():
+        sizes = labels.value_counts()
+        keep = labels.isin(sizes[sizes >= MIN_GROUP_SIZE].index).to_numpy()
+        groups = labels.to_numpy()[keep]
+        frame = MetricFrame(
+            metrics=selection_rate,
+            y_true=repaid[keep],
+            y_pred=approved[keep],
+            sensitive_features=groups,
+        )
+        report[attr] = {
+            "approval_rate_by_group": {
+                g: round(float(v), 3) for g, v in frame.by_group.items()
+            },
+            "demographic_parity_ratio": round(
+                float(
+                    demographic_parity_ratio(
+                        repaid[keep], approved[keep], sensitive_features=groups
+                    )
+                ),
+                3,
+            ),
+            "equal_opportunity_ratio": round(
+                float(
+                    equal_opportunity_ratio(
+                        repaid[keep], approved[keep], sensitive_features=groups
+                    )
+                ),
+                3,
+            ),
+        }
+    return report

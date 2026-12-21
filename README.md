@@ -9,8 +9,13 @@ A small end-to-end prototype of what a credit-decision platform does for a bank:
 3. **Explain**: show *why* with **SHAP** (banks must be able to justify credit decisions).
 4. **Draft a memo**: an LLM (Gemini, free tier) writes a short credit memo for the analyst, under **guardrails**.
 5. **Audit and fix fairness**: an age bias hidden in proxy features was found, explained and removed.
+   The audit is cross-checked with **Fairlearn**, and Fairlearn's fairness-constrained training is
+   compared with the fix.
+6. **Compare with a glass-box model**: an **Explainable Boosting Machine** (InterpretML) whose
+   explanation is the model itself.
 
-Built with Python, LightGBM, scikit-learn, SHAP, Streamlit and Gemini (OpenAI-compatible API).
+Built with Python, LightGBM, scikit-learn, SHAP, InterpretML, Fairlearn, Streamlit and Gemini
+(OpenAI-compatible API).
 
 ![ROC and calibration](reports/roc_calibration.png)
 
@@ -23,8 +28,25 @@ Built with Python, LightGBM, scikit-learn, SHAP, Streamlit and Gemini (OpenAI-co
 | Logistic regression (scorecard baseline) | all | 0.763 | 0.525 | 0.420 | 0.139 | – |
 | LightGBM, accuracy-first | all | 0.791 | 0.581 | 0.447 | 0.132 | 0.77 ⚠️ |
 | **LightGBM, fairness-aware (deployed)** | behaviour + ratios | **0.779** | **0.558** | **0.434** | **0.133** | **0.86 ✅** |
+| EBM, glass-box (InterpretML) | behaviour + ratios | 0.776 | 0.553 | 0.429 | 0.134 | 0.80 ✅ |
 
-*Gini and KS are the standard metrics in credit risk. Brier measures how well the probabilities are calibrated.*
+*Gini and KS are the standard metrics in credit risk. Brier measures how well the probabilities are calibrated.
+Each model's disparate impact is measured at its own cost-based thresholds: the EBM approves fewer
+clients (23.9% vs 33.5%), so its 0.80 is not directly comparable with the deployed model's 0.86.*
+
+### Glass-box alternative: Explainable Boosting Machine
+An [EBM](https://interpret.ml/docs/ebm.html) adds up one learned curve per feature, plus a few
+pairwise interactions. Its explanation is the model itself, so a credit officer or a validator can
+read every curve, while SHAP only approximates a black box after the fact. On the same fair
+features it is almost as accurate as LightGBM (AUC 0.776 vs 0.779) and beats the logistic
+scorecard (0.763). LightGBM stays deployed because the app's SHAP explanations and thresholds are
+built around it. The EBM is a credible choice where full transparency matters more than 0.003 AUC.
+
+![EBM explanation](reports/ebm_explanation.png)
+
+The right-hand chart is the EBM's actual rule for the most recent repayment status: the
+contribution stays near zero or below for clients who paid on time or were 1 month late, then
+jumps sharply from 2 months late.
 
 **Decision policy (deployed model).** Thresholds minimise expected cost on a separate validation set,
 assuming that approving a client who later defaults costs **5×** more than rejecting a good client.
@@ -59,7 +81,7 @@ but **failed it for age (0.77)**. Clients **under 30 who actually repaid** were 
 **AUC of 0.70**. The raw NT$ amounts, and to a lesser extent education, let the model infer age
 without ever seeing it.
 
-**3. The fix: compared fairly.** [`experiments/age_gap.py`](experiments/age_gap.py) tests 5 options
+**3. The fix: compared fairly.** [`experiments/age_gap.py`](experiments/age_gap.py) tests 7 options
 over 3 random splits. All options are compared **at the same 30% approval rate**, because an option
 can look fairer just by approving more people.
 
@@ -70,11 +92,23 @@ can look fairer just by approving more people.
 | Drop credit limit only | 0.786 | 0.765 | 0.781 | 6.0% |
 | Ratios only (drop NT$ amounts) | 0.778 | 0.795 | 0.826 | 7.4% |
 | **Ratios only, no education (deployed)** | **0.776** | **0.814** | **0.848** | **7.5%** |
+| Fairlearn `ExponentiatedGradient`, demographic parity | 0.781 | 0.787 (± 0.063) | 0.806 | 6.9% |
+| Fairlearn `ExponentiatedGradient`, equal opportunity | 0.783 | 0.736 | 0.750 | 6.5% |
 
 *Mean over 3 splits. Standard deviations are in `reports/age_gap_experiment.csv`.*
 
 Reweighing and dropping only the limit **do not work**: the other amounts take over the proxy
 role. Only removing every absolute amount and education passes the four-fifths rule on all splits.
+
+Fairlearn's fairness-constrained training (age group used only during training, never at scoring
+time) keeps more accuracy but **does not beat the feature-based fix**. The demographic-parity
+version is unstable across splits (disparate impact ± 0.063), and the equal-opportunity version is
+worse than the baseline. A likely reason: the constraint is enforced at the model's own 50%
+"will default" cut-off, not at the bank's 30% approval rate where decisions are made.
+
+**Cross-check.** The audit in `fairness.py` is recomputed with Fairlearn's `MetricFrame`
+(`demographic_parity_ratio`, `equal_opportunity_ratio`) for every model. Both agree within 0.002,
+and a unit test checks it.
 
 **4. Result.** In the deployed model, the approval rate for good clients under 30 rises from 30.0%
 to **37.9%**, against 41.6% for ages 30-44. Age disparate impact goes from 0.77 to **0.86**, and
@@ -103,12 +137,12 @@ These checks are covered by unit tests (`tests/test_core.py`).
 ```
 credit_copilot/
   data.py       download + clean the UCI data, credit-analyst features, full vs fair feature sets
-  train.py      train/validation/test split, 3 models, metrics, cost-based thresholds, charts
+  train.py      train/validation/test split, 4 models (incl. EBM), metrics, cost-based thresholds, charts
   scoring.py    score one applicant: PD, decision, SHAP factors
   memo.py       LLM credit memo + guardrails (standard-library HTTP, any OpenAI-compatible endpoint)
-  fairness.py   disparate impact and equal-opportunity audit
+  fairness.py   disparate impact and equal-opportunity audit, cross-checked with Fairlearn
 experiments/
-  age_gap.py    proxy analysis + comparison of 5 bias-mitigation options
+  age_gap.py    proxy analysis + comparison of 7 bias-mitigation options (incl. Fairlearn)
 app.py          Streamlit demo (scoring, model comparison, fairness audit)
 tests/          unit tests (no network, no training needed)
 reports/        metrics.json, experiment results and charts
@@ -121,7 +155,7 @@ Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 automatically
 ```bash
 uv sync                                   # install dependencies
 uv run python -m credit_copilot.train     # downloads the data (~5 MB) and trains (~1 min)
-uv run python -m experiments.age_gap      # optional: re-run the fairness experiment (~1 min)
+uv run python -m experiments.age_gap      # optional: re-run the fairness experiment (~2 min)
 uv run python -m streamlit run app.py     # open http://localhost:8501
 uv run python -m pytest                   # tests
 ```
@@ -152,4 +186,5 @@ runs without retraining.
 
 - Expose the scoring as a REST API (FastAPI) so a loan-origination system could call it.
 - Add probability calibration and a population-stability (PSI) drift check.
-- Try fairness-constrained training (for example `fairlearn`'s exponentiated gradient) and compare it with the feature-based fix.
+- Enforce the fairness constraint at the bank's 30% approval rate, for example with a custom
+  Fairlearn reduction. (`ThresholdOptimizer` is not an option: it needs age at decision time.)

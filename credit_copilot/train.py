@@ -1,9 +1,11 @@
 """Train and compare credit-scoring models, pick decision thresholds, save everything.
 
-Three models:
+Four models:
 - Logistic regression on all features (classic bank scorecard baseline)
 - LightGBM on all features ("accuracy-first")
 - LightGBM on behaviour + ratios only ("fairness-aware", the one deployed in the app)
+- EBM (Explainable Boosting Machine, InterpretML) on the same fair features: a "glass-box"
+  model whose explanation is the model itself, not an after-the-fact approximation like SHAP
 
 Run:  uv run python -m credit_copilot.train
 """
@@ -19,6 +21,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from interpret.glassbox import ExplainableBoostingClassifier
 from sklearn.calibration import calibration_curve
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, roc_auc_score, roc_curve
@@ -33,7 +36,7 @@ from credit_copilot.data import (
     load_dataset,
     model_features,
 )
-from credit_copilot.fairness import fairness_report
+from credit_copilot.fairness import fairlearn_check, fairness_report
 from credit_copilot.scoring import decide
 
 MODELS_DIR = ROOT / "models"
@@ -48,6 +51,7 @@ COST_FALSE_REJECTION = 1.0
 LOGREG = "Logistic regression"
 GBM_FULL = "LightGBM (all features)"
 GBM_FAIR = "LightGBM (fairness-aware)"
+EBM_FAIR = "EBM (glass-box, fair features)"
 DEPLOYED = GBM_FAIR
 
 
@@ -107,6 +111,14 @@ def train_lightgbm(X_tr, y_tr, X_va, y_va, sample_weight=None) -> lgb.LGBMClassi
         callbacks=[lgb.early_stopping(100, verbose=False)],
     )
     return gbm
+
+
+def train_ebm(X_tr, y_tr) -> ExplainableBoostingClassifier:
+    """EBM: one learned shape function per feature plus a few pairwise interactions.
+
+    It keeps 15% of the training data aside internally for early stopping.
+    """
+    return ExplainableBoostingClassifier(random_state=SEED).fit(X_tr, y_tr)
 
 
 def decision_summary(y_true, decisions) -> dict:
@@ -175,6 +187,46 @@ def plot_global_importance(model, X_sample) -> None:
     plt.close(fig)
 
 
+def plot_ebm(ebm: ExplainableBoostingClassifier) -> None:
+    """Left: term importances. Right: the learned shape of the most important feature.
+
+    This is the EBM's real decision logic, readable directly by a credit officer.
+    """
+    from credit_copilot.data import FEATURE_LABELS
+
+    def label(term: str) -> str:
+        return " x ".join(FEATURE_LABELS.get(t, t) for t in term.split(" & "))
+
+    importance = np.asarray(ebm.term_importances())
+    order = np.argsort(importance)[-12:]
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+    axes[0].barh(
+        [label(ebm.term_names_[i]) for i in order], importance[order], color="#3b6ea8"
+    )
+    axes[0].set(
+        title="EBM: what drives the score (term importance)",
+        xlabel="Mean |contribution| to log-odds of default",
+    )
+
+    top_single = next(
+        i for i in np.argsort(importance)[::-1] if " & " not in ebm.term_names_[i]
+    )
+    shape = ebm.explain_global().data(int(top_single))
+    edges, scores = np.asarray(shape["names"], dtype=float), np.asarray(shape["scores"])
+    axes[1].step(edges[:-1], scores, where="post", color="#3b6ea8")
+    axes[1].axhline(0, color="grey", lw=1, ls="--")
+    axes[1].set(
+        title=f"EBM shape function:\n{label(ebm.term_names_[top_single])}",
+        xlabel=label(ebm.term_names_[top_single]),
+        ylabel="Contribution to log-odds of default",
+    )
+    for ax in axes:
+        ax.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(REPORTS_DIR / "ebm_explanation.png", dpi=120)
+    plt.close(fig)
+
+
 def main() -> None:
     MODELS_DIR.mkdir(exist_ok=True)
     REPORTS_DIR.mkdir(exist_ok=True)
@@ -184,6 +236,7 @@ def main() -> None:
         LOGREG: model_features(df),
         GBM_FULL: model_features(df),
         GBM_FAIR: fair_features(df),
+        EBM_FAIR: fair_features(df),
     }
     # 60% train / 20% validation (thresholds, early stopping) / 20% test (final, untouched numbers)
     train, rest = train_test_split(
@@ -202,15 +255,16 @@ def main() -> None:
     for name in (GBM_FULL, GBM_FAIR):
         f = feature_sets[name]
         models[name] = train_lightgbm(train[f], y_tr, valid[f], y_va)
+    models[EBM_FAIR] = train_ebm(train[feature_sets[EBM_FAIR]], y_tr)
 
     scores_test = {
         n: m.predict_proba(test[feature_sets[n]])[:, 1] for n, m in models.items()
     }
     metrics = {n: evaluate(y_te, s) for n, s in scores_test.items()}
 
-    # Business + fairness view for both LightGBM variants, each with its own cost-based thresholds.
+    # Business + fairness view for each non-baseline model, each with its own cost-based thresholds.
     comparison = {}
-    for name in (GBM_FULL, GBM_FAIR):
+    for name in (GBM_FULL, GBM_FAIR, EBM_FAIR):
         f = feature_sets[name]
         thresholds = choose_thresholds(y_va, models[name].predict_proba(valid[f])[:, 1])
         decisions = np.array([decide(p, thresholds) for p in scores_test[name]])
@@ -218,10 +272,13 @@ def main() -> None:
             "thresholds": thresholds,
             "decisions_on_test": decision_summary(y_te, decisions),
             "fairness": fairness_report(test, scores_test[name], decisions),
+            # Same audit recomputed with Fairlearn, as an independent cross-check.
+            "fairlearn_check": fairlearn_check(test, decisions),
         }
 
     deployed_features = feature_sets[DEPLOYED]
     plot_curves(y_te, scores_test)
+    plot_ebm(models[EBM_FAIR])
     plot_global_importance(
         models[DEPLOYED], test[deployed_features].sample(2000, random_state=SEED)
     )
